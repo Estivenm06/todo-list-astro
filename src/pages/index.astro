@@ -1,0 +1,184 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Options from "../components/Options";
+import { supabase } from "../utils/supabaseClient";
+import type { Task, Alert } from "../utils/types";
+import { useTodos } from "../hooks/useTodos";
+
+export const prerender = false;
+
+const { todos, error } = await useTodos();
+
+const alert: Alert = {
+  text: error ? error.message : "",
+  type: error ? "error" : "",
+};
+
+let editTask = false;
+let taskToEdit: Task | null = null;
+
+const handleDeleteTask = async (id: number) => {
+  const taskIndex = todos.findIndex((task) => task.id === id);
+  if (taskIndex !== -1) {
+    await supabase.from("todos").delete().eq("id", id);
+  }
+};
+
+if (Astro.request.method === "POST") {
+  try {
+    // Handle form submission
+    const formData = await Astro.request.formData();
+    const newTask = formData.get("newTask");
+    const taskEdit = formData.get("editTask");
+    const edit = formData.get("edit") as string | null;
+    const del = formData.get("delete") as string | null;
+    const id = JSON.parse(formData.get("id") as string) as number | null;
+
+    if (newTask !== null) {
+      if (typeof newTask !== "string" || newTask.trim() === "") {
+        alert.text = "Task cannot be empty or non-string";
+        alert.type = "error";
+      } else {
+        await supabase.from("todos").insert({ task: newTask.trim() });
+        alert.text = "Task added successfully";
+        alert.type = "success";
+        // Redirect to avoid resubmission
+        return Astro.redirect(Astro.url.pathname);
+      }
+    } else if (edit !== null) {
+      const id = parseInt(edit);
+      if (!id || isNaN(id)) {
+        alert.text = "No task selected for editing";
+        alert.type = "error";
+        editTask = false;
+        taskToEdit = null;
+      } else {
+        editTask = true;
+        taskToEdit = todos.find((todo) => todo.id === id) || null;
+      }
+    } else if (del !== null) {
+      const id = parseInt(del);
+      if (!id || isNaN(id)) {
+        alert.text = "No task selected for deletion";
+        alert.type = "error";
+      } else {
+        await handleDeleteTask(id);
+        alert.text = "Task deleted successfully";
+        alert.type = "success";
+        return Astro.redirect(Astro.url.pathname);
+      }
+    } else if (taskEdit !== null && id !== null) {
+      if (typeof taskEdit !== "string" || taskEdit.trim() === "") {
+        alert.text = "Task you are editing cannot be empty or non-string";
+        alert.type = "error";
+        editTask = true;
+        taskToEdit = todos.find((todo) => todo.id === id) || null;
+      } else {
+        await supabase
+          .from("todos")
+          .update({ task: taskEdit.trim() })
+          .eq("id", id);
+
+        alert.text = "Task edited successfully";
+        alert.type = "success";
+
+        // Redirect to avoid resubmission
+        return Astro.redirect(Astro.url.pathname);
+        // Check if deleting or editing a todo
+      }
+    }
+  } catch (error) {
+    if (error instanceof Error) {
+      console.error(error.message);
+      alert.text = "Failed to process form data";
+    }
+  }
+}
+---
+
+<Layout title="Todo List">
+  <main class="min-h-screen p-8">
+    <div class="max-w-2xl mx-auto">
+      <h1 class="text-4xl font-bold text-center mb-8 text-balance">
+        Simple Todo List
+      </h1>
+      <div class="rounded-lg shadow-md p-6 ring-1 ring-gray-200">
+        <h2 class="text-2xl mb-4 font-bold">My Tasks</h2>
+        {
+          editTask && taskToEdit ? (
+            <form class="mb-3 flex space-x-2" method="POST">
+              <input type="hidden" name="id" value={taskToEdit.id} />
+              <input
+                value={taskToEdit.task}
+                name="editTask"
+                type="text"
+                class="text-sm flex-1 items-end justify-end mt-2 px-2 border border-gray-300 h-10 rounded hover:border-gray-500 focus:outline-none focus:ring-3 focus:shadow-md focus:ring-gray-500 transition-shadow duration-300"
+              />
+              <button
+                type="submit"
+                class="bg-amber-500 text-white px-4 py-2 rounded-md mt-2 hover:bg-amber-500/80 transition-colors duration-300 cursor-pointer"
+              >
+                ✎
+                Edit Task
+              </button>
+            </form>
+          ) : (
+            <form class="mb-3 flex space-x-2" method="POST">
+              <input
+                name="newTask"
+                type="text"
+                placeholder="Enter a new task..."
+                class="text-sm flex-1 items-end justify-end mt-2 px-2 border border-gray-300 h-10 rounded hover:border-gray-500 focus:outline-none focus:ring-3 focus:shadow-md focus:ring-gray-500 transition-shadow duration-300"
+              />
+              <button
+                type="submit"
+                class="bg-black text-white px-4 py-2 rounded-md mt-2 hover:bg-black/80 hover:text-white/80 transition-colors duration-300 cursor-pointer"
+              >
+                +
+                Add Task
+              </button>
+            </form>
+          )
+        }
+        {
+          alert.text && (
+            <p
+              class={`p-2 inline-block rounded-sm mb-3 ${alert.type === "error" ? "text-red-600 bg-red-200" : "text-green-600 bg-green-200"}`}
+            >
+              {alert.text}
+            </p>
+          )
+        }
+        {todos.length === 0 && <p class="text-gray-500">No tasks yet. Add one above to get started!</p>}
+        <ul class="space-y-2">
+          {
+            todos.map((todo) => {
+              const createdAt = new Date(todo.created_at)
+              const formattedDate = createdAt.toLocaleDateString(undefined, {
+                year: 'numeric',
+                month: 'numeric',
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+              });
+              return (
+            <li class="bg-white/20 ring-1 ring-gray-200 p-4 rounded shadow-sm flex justify-between items-center">
+              <div class="-space-y-2">
+                <h3 class="text-md font-semibold ">{todo.task}</h3>
+                <span class="text-xs text-gray-400 mr-4">Added {formattedDate}</span>
+              </div>
+                <Options id={todo.id} />
+              </li>
+            )
+            })
+          }
+        </ul>
+        <div class="mt-4 text-sm text-gray-300/50 border-t pt-4">
+          <p class="mt-2 text-center text-gray-500">
+            {todos.length} task total
+          </p>
+        </div>
+      </div>
+    </div>
+  </main>
+</Layout>
